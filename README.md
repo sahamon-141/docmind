@@ -42,7 +42,7 @@ Each account is a private workspace: documents, vector chunks, search results, c
 **Documents**
 - Upload by drag-and-drop or file picker with real upload progress, single or multiple files.
 - Supported formats: PDF (parsed page by page, so citations carry page numbers), DOCX, DOC, PPTX, ODT, RTF, TXT, Markdown, CSV and HTML (via Apache Tika).
-- File content is sniffed with Tika; a file whose bytes do not match its extension is rejected (`415`), as are empty files and files over 25 MB.
+- File content is sniffed with Tika; a file whose bytes do not match its extension is rejected (`415`), as are empty files and files over 10 MB.
 - Processing status is persisted (`PROCESSING` → `INDEXED` or `FAILED`). Documents with no extractable text (for example scanned, image-only PDFs) are marked `FAILED` with a reason, never `INDEXED`.
 - Library with size, chunk count, upload date and status, a details panel, and delete with confirmation (removes the vector chunks in the same transaction).
 
@@ -365,11 +365,22 @@ Backend (see [`.env.example`](.env.example)):
 | `REFRESH_COOKIE_SECURE` | `true` (dev: `false`) | `Secure` flag on the refresh cookie; must be `true` over HTTPS |
 | `REFRESH_COOKIE_SAME_SITE` | `Strict` | Use `None` (with `Secure`) only for a cross-site frontend |
 | `CORS_ALLOWED_ORIGINS` | empty (dev: `http://localhost:5173,http://127.0.0.1:5173`) | Comma-separated exact origins; `*` is rejected at startup |
-| `OPENAI_API_KEY` | dev: placeholder; otherwise **required** | Provider API key |
+| `OPENAI_API_KEY` | required when OpenAI is the provider | OpenAI API key |
+| `AI_PROVIDER` | `openai` | Primary chat provider: `openai` or `google-genai` (Gemini) |
+| `AI_EMBEDDING_PROVIDER` | same as `AI_PROVIDER` | Provider for embeddings (indexing and search). Changing it requires re-uploading documents |
+| `GEMINI_API_KEY` | empty | Gemini API key (Google AI Studio). With OpenAI as primary, setting it enables the Gemini chat fallback |
+| `GEMINI_CHAT_MODEL` / `GEMINI_EMBEDDING_MODEL` | `gemini-2.5-flash` / `gemini-embedding-001` | Gemini models (embeddings are requested at 1536 dimensions) |
+| `AI_CHAT_FALLBACK_ENABLED` | `true` | Set `false` to disable the OpenAI → Gemini chat fallback |
+| `OPENAI_MAX_RETRIES` | `1` | OpenAI client retries before giving up (and falling back) |
 | `OPENAI_CHAT_MODEL` | `gpt-4o-mini` | Chat model |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Must output 1536-dimensional vectors |
 | `SPRING_AI_OPENAI_BASE_URL` | OpenAI | Base URL for an OpenAI-compatible provider |
-| `MAX_UPLOAD_SIZE` / `MAX_REQUEST_SIZE` | `25MB` / `100MB` | Multipart limits |
+| `MAX_UPLOAD_SIZE` / `MAX_REQUEST_SIZE` | `10MB` / `32MB` | Per-file limit (enforced by the app too) / multipart request limit |
+| `MAX_DOCUMENTS_PER_USER` | `3` | Documents one user may keep; deleting one frees a slot |
+| `RATE_LIMIT_CHAT` / `RATE_LIMIT_SEARCH` / `RATE_LIMIT_UPLOAD` | `20`/h · `60`/h · `10`/day | Per-user request budgets (`429 RATE_LIMITED` with `Retry-After`) |
+| `RATE_LIMIT_ENABLED` | `true` | Turns the per-user rate limits off |
+| `KEEP_ALIVE_URL` | Render's `RENDER_EXTERNAL_URL` | Health URL the app pings to stay awake; empty disables it |
+| `KEEP_ALIVE_INTERVAL` | `10m` | Interval of the keep-alive ping |
 
 Further tuning (`app.rag.*` chunk size, top-K, history length, snippet length; `app.documents.*` allowed extensions and files per request) lives in `application.yaml`.
 
@@ -458,6 +469,21 @@ The service reads Render's `PORT` variable automatically. `SPRING_PROFILES_ACTIV
 - Open the Vercel URL, register, and reload the page: you should stay signed in. If you are sent back to the login page, see the troubleshooting table below.
 - Upload a small `.txt` file; it should reach *Indexed*.
 - Ask a question; tokens should stream in.
+
+### Usage limits and AI fallback
+
+To protect the AI budget, every user is limited to **3 documents**, **10 MB per file**, **20 questions per hour**, **60 searches per hour** and **10 uploads per day** (all configurable, see the environment variable table). `GET /api/v1/users/me/limits` returns the current quota and remaining budget, and the UI shows it in the library and under the chat box. Limits are counted in memory, so they reset when the backend restarts.
+
+If both `OPENAI_API_KEY` and `GEMINI_API_KEY` are set, answers come from OpenAI and fall back to Gemini when an OpenAI call fails (exhausted quota, rate limit, outage, invalid key). A streamed answer only switches models if OpenAI failed before sending any text. **Embeddings do not fall back**: OpenAI and Gemini vectors are not comparable, so indexing and search always use `AI_EMBEDDING_PROVIDER`. Gemini API usage is billed separately from a Google AI Pro subscription; its free tier has low rate limits, and Google may use free-tier content to improve its products.
+
+### Keeping the free Render instance awake
+
+Render's free plan spins an idle service down after about 15 minutes. Two mechanisms keep it up:
+
+- **In-app job** (`KeepAliveService`): on Render it pings its own public `/actuator/health` every 10 minutes, using `RENDER_EXTERNAL_URL` automatically. It cannot wake an instance that is already asleep.
+- **GitHub Actions** (`.github/workflows/keep-alive.yml`): pings every 10 minutes and also wakes a sleeping instance. Add a repository variable `RENDER_HEALTH_URL` = `https://<service>.onrender.com/actuator/health` (Settings → Secrets and variables → Actions → Variables). GitHub disables scheduled workflows after 60 days without repository activity.
+
+Running 24/7 uses roughly 744 of the 750 free instance hours Render gives per month, so this only works for a single free service.
 
 ### Hosting notes
 
@@ -665,7 +691,7 @@ npm run build               # production build
 - Ingestion is synchronous: the upload request waits for parsing and embedding. Very large documents make the request slow.
 - No OCR: scanned PDFs are rejected as having no extractable text.
 - Access tokens cannot be revoked before they expire (15 minutes); refresh tokens can.
-- No rate limiting on login or AI endpoints, no email verification and no password reset flow.
+- Per-user rate limits cover chat, search and uploads but are kept in memory (reset on restart, not shared across instances); login is not rate limited. No email verification and no password reset flow.
 - Conversation search uses `LIKE` over message content, which is fine for personal workloads but not indexed for large histories.
 - Embedding dimensions are fixed at 1536 by the schema.
 - The refresh grace window (10 s) trades a small theft-detection gap for not logging users out when two tabs refresh simultaneously.

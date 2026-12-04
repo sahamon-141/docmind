@@ -24,6 +24,7 @@ public class AppProperties {
     private SecurityProperties security = new SecurityProperties();
     private RateLimitProperties rateLimit = new RateLimitProperties();
     private KeepAliveProperties keepAlive = new KeepAliveProperties();
+    private AiProperties ai = new AiProperties();
 
     @Getter
     @Setter
@@ -85,6 +86,22 @@ public class AppProperties {
     public static class Limit {
         private int requests;
         private Duration window;
+    }
+
+    @Getter
+    @Setter
+    public static class AiProperties {
+        private ChatFallbackProperties chatFallback = new ChatFallbackProperties();
+    }
+
+    // OpenAI stays the primary chat model; Gemini answers when an OpenAI call fails.
+    @Getter
+    @Setter
+    public static class ChatFallbackProperties {
+        private boolean enabled = true;
+        private String geminiApiKey = "";
+        private String geminiModel = "gemini-2.5-flash";
+        private double temperature = 0.2;
     }
 
     // Periodically calls the service's own public health URL so a free Render instance is not spun down.

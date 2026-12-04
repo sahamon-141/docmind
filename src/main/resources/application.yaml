@@ -35,12 +35,14 @@ spring:
     baseline-version: 0
 
   ai:
-    # Which provider serves chat and embeddings: "openai" (default) or "google-genai" (Gemini).
-    # Only the selected provider is called; the other one's key may stay unset.
+    # Primary provider: "openai" (default) or "google-genai" (Gemini).
+    # With OpenAI as primary and GEMINI_API_KEY set, failed chat calls fall back to Gemini
+    # (app.ai.chat-fallback). Embeddings never fall back: vectors from different models are not
+    # comparable, so indexing and search always use AI_EMBEDDING_PROVIDER.
     model:
       chat: ${AI_PROVIDER:openai}
-      embedding: ${AI_PROVIDER:openai}
-      embedding.text: ${AI_PROVIDER:openai}
+      embedding: ${AI_EMBEDDING_PROVIDER:${AI_PROVIDER:openai}}
+      embedding.text: ${AI_EMBEDDING_PROVIDER:${AI_PROVIDER:openai}}
       # not used by DocMind
       image: none
       audio.speech: none
@@ -50,6 +52,8 @@ spring:
       # For an OpenAI-compatible provider also set SPRING_AI_OPENAI_BASE_URL.
       # Required when AI_PROVIDER=openai (the OpenAI starter refuses to start without it).
       api-key: ${OPENAI_API_KEY:}
+      # fail over to Gemini quickly instead of retrying an exhausted quota several times
+      max-retries: ${OPENAI_MAX_RETRIES:1}
       chat:
         model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
         temperature: 0.2
@@ -119,6 +123,13 @@ app:
     upload:
       requests: ${RATE_LIMIT_UPLOAD:10}
       window: 24h
+  ai:
+    chat-fallback:
+      # Only takes effect when OpenAI is the chat provider and a real GEMINI_API_KEY is set.
+      enabled: ${AI_CHAT_FALLBACK_ENABLED:true}
+      gemini-api-key: ${GEMINI_API_KEY:}
+      gemini-model: ${GEMINI_CHAT_MODEL:gemini-2.5-flash}
+      temperature: 0.2
   keep-alive:
     # Render sets RENDER_EXTERNAL_URL automatically, so the job runs there and stays off locally.
     url: ${KEEP_ALIVE_URL:${RENDER_EXTERNAL_URL:}}

@@ -1,6 +1,7 @@
 package com.example.docmind;
 
 import com.example.docmind.support.TestcontainersConfiguration;
+import com.example.docmind.ai.FallbackChatModel;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
@@ -64,6 +65,28 @@ class AiProviderSelectionTest {
             assertThat(context.getBean(ChatModel.class)).isInstanceOf(OpenAiChatModel.class);
             assertThat(context.getBean(EmbeddingModel.class)).isInstanceOf(OpenAiEmbeddingModel.class);
             assertThat(context.getBeanNamesForType(GoogleGenAiChatModel.class)).isEmpty();
+        }
+    }
+
+    @Nested
+    @SpringBootTest(properties = {
+            "spring.ai.model.chat=openai",
+            "spring.ai.model.embedding=openai",
+            "spring.ai.model.embedding.text=openai",
+            "OPENAI_API_KEY=dummy-openai-key",
+            "GEMINI_API_KEY=dummy-gemini-key"})
+    @ActiveProfiles("test")
+    @Import(TestcontainersConfiguration.class)
+    class OpenAiWithGeminiFallback {
+        @Autowired
+        ApplicationContext context;
+
+        @Test
+        void chatGoesThroughTheFallbackWrapperWhileEmbeddingsStayOnOpenAi() {
+            // @Primary, so the ChatClient used for answers is built on the wrapper
+            assertThat(context.getBean(ChatModel.class)).isInstanceOf(FallbackChatModel.class);
+            assertThat(context.getBean(OpenAiChatModel.class)).isNotNull();
+            assertThat(context.getBean(EmbeddingModel.class)).isInstanceOf(OpenAiEmbeddingModel.class);
         }
     }
 }
